@@ -2,83 +2,27 @@ import concurrent.futures
 import os
 import json
 import time
-from urllib.parse import urljoin, urlparse
 
-import requests
-from bs4 import BeautifulSoup
-from langchain_community.document_loaders import WebBaseLoader
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import SentenceTransformersTokenTextSplitter
 from tqdm import tqdm
+from langchain_community.document_loaders import PyPDFLoader
 
 # Set a polite User-Agent
 os.environ["USER_AGENT"] = "MyLangchainBot/1.0 (+https://example.com)"
 
-def get_internal_links(base_url, limit=10):
-    """Extract internal links from any website (same domain only)."""
-    try:
-        response = requests.get(base_url, headers={"User-Agent": os.environ["USER_AGENT"]}, timeout=10)
-        response.raise_for_status()
-    except Exception as e:
-        print(f"Failed to fetch {base_url}: {e}")
-        return []
 
-    soup = BeautifulSoup(response.text, "html.parser")
-    domain = urlparse(base_url).netloc
-    links = set()
+def process_pdf(pdf_path, link_limit=10):  # Keeping 'link_limit' so you don't have to change the function call
+    # 1️⃣ Load the PDF
+    print(f"Loading PDF: {pdf_path}")
+    loader = PyPDFLoader(pdf_path)
+    all_documents = loader.load()
 
-    for a in soup.find_all("a", href=True):
-        href = a["href"].strip()
-        full_url = urljoin(base_url, href)
-        parsed = urlparse(full_url)
-
-        # Only keep links within the same domain and HTTP(S)
-        if parsed.netloc == domain and parsed.scheme in ["http", "https"]:
-            links.add(full_url)
-
-        if len(links) >= limit:
-            break
-
-    return list(links)
+    print(f"📚 Loaded {len(all_documents)} pages.")
 
 
-def crawl_and_embed(base_url, link_limit=10):
-    """Crawl a website and create FAISS embeddings."""
-    # 1️⃣ Get related internal links
-    related_links = get_internal_links(base_url, limit=link_limit)
-    urls = [base_url] + related_links
-
-    # 2️⃣ Load all pages
-    print(f"Found {len(urls)} URLs to load.")
-
-    def load_one(url):
-        try:
-            loader = WebBaseLoader(url)
-            docs = loader.load()
-            print(f"Loaded {url}")
-            return docs
-        except Exception as e:
-            print(f"Failed to load {url}: {e}")
-            return []
-
-    all_documents = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
-        results = executor.map(load_one, urls)
-        for docs in results:
-            all_documents.extend(docs)
-
-    print(f"📚 Loaded {len(all_documents)} total documents.")
-
-    if not all_documents:
-        print("No documents loaded. Exiting.")
-        return
-
-    print("Loading model and preparing splitter...")
-
-    # Use the shared models cache directory
-    # Just use the HuggingFace model ID directly
     MODEL_NAME = "BAAI/bge-large-en-v1.5"
 
     print("Splitting text into chunks...")
@@ -130,30 +74,26 @@ def crawl_and_embed(base_url, link_limit=10):
     db.save_local(FAISS_INDEX_PATH)
 
     # 6️⃣ Save metadata about the ingested content
-    parsed_url = urlparse(base_url)
-    domain = parsed_url.netloc
-    # Extract topic from URL path (last segment)
-    path_segments = [s for s in parsed_url.path.split('/') if s]
-    topic = path_segments[-1].replace('_', ' ').replace('-', ' ') if path_segments else domain
+    filename = os.path.basename(pdf_path)  # Gets 'document.pdf' from the full path
 
     metadata = {
-        "base_url": base_url,
-        "base_topic": topic,
-        "domain": domain,
-        "all_urls": urls,
-        "total_documents": len(safe_texts),
-        "ingestion_timestamp": str(time.time())
+        "source_file": filename,
+        "source_type": "PDF",
+        "total_chunks": len(safe_texts),
+        "ingestion_timestamp": str(time.time()),
+        # This helps the chatbot know what document it is talking about
+        "doc_title": filename.replace('.pdf', '').replace('_', ' ')
     }
 
     metadata_path = os.path.join("faiss_data", "metadata.json")
     with open(metadata_path, "w") as f:
         json.dump(metadata, f, indent=2)
 
-    print(f"✅ Metadata saved. Topic: {topic}")
+    print(f"✅ Metadata saved. Source: {filename}")
     print("Vector store created and saved to faiss_data/faiss_index")
 
 
 if __name__ == "__main__":
-    # Example: crawl any site — not just Wikipedia
-    base_url = "https://en.wikipedia.org/wiki/Alder_Dam"  # change this to any site
-    crawl_and_embed(base_url, link_limit=10)
+    # Make sure this PDF file is in the same folder as your script
+    my_file = "LLM_Security.pdf"
+    process_pdf(my_file)
