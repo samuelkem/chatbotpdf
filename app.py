@@ -17,6 +17,47 @@ from transformers import pipeline, AutoTokenizer, AutoModelForCausalLM
 app = Flask(__name__)
 qa_chain = None
 
+import os
+from pathlib import Path
+
+# 1. Get the absolute path to the directory where app.py is located
+BASE_DIR = Path(__file__).resolve().parent
+
+# 2. Define the models cache relative to that project folder
+MODELS_CACHE_DIR = BASE_DIR / "models_cache"
+os.makedirs(MODELS_CACHE_DIR, exist_ok=True)
+
+# This forces everything to download into your project folder
+os.environ["HF_HOME"] = str(MODELS_CACHE_DIR)
+os.environ["TRANSFORMERS_CACHE"] = str(MODELS_CACHE_DIR)
+
+# 3. Define other paths (like your FAISS data)
+FAISS_INDEX_PATH = str(BASE_DIR / "faiss_data" / "faiss_index").replace("\\", "/")
+
+# 4. Construct model paths (Normalization is key for Hugging Face)
+# We convert them to strings with forward slashes to keep HF happy on Windows
+LLM_LOCAL_DIR = str(MODELS_CACHE_DIR / "Qwen" / "Qwen2.5-0.5B-Instruct").replace("\\", "/")
+EMB_LOCAL_DIR = str(MODELS_CACHE_DIR / "bge-large-en-v1.5").replace("\\", "/")
+
+
+
+# Ensure Hugging Face also uses this cache by default
+os.environ.setdefault("HF_HOME", str(MODELS_CACHE_DIR))
+os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(MODELS_CACHE_DIR))
+os.environ.setdefault("TRANSFORMERS_CACHE", str(MODELS_CACHE_DIR))
+
+
+print(f"Project Root: {BASE_DIR}")
+print(f"Loading LLM from: {LLM_LOCAL_DIR}")
+
+# Repository names
+LLM_REPO_ID = "Qwen/Qwen2.5-0.5B-Instruct"  # Changed from 7B to 0.5B
+EMB_REPO_ID = "sentence-transformers/all-MiniLM-L6-v2" # Faster than BGE-Large
+
+# 5. Initialize tokenizer using the ID (It will now auto-download to MODELS_CACHE_DIR)
+print(f"Loading {LLM_REPO_ID}... (Will download if not in cache)")
+tokenizer = AutoTokenizer.from_pretrained(LLM_REPO_ID, trust_remote_code=True)
+
 
 # GPU Configuration
 def get_device():
@@ -45,25 +86,13 @@ def get_device():
 
 device = get_device()
 
-# Centralized models cache directory (host-visible if mounted in Docker)
-MODELS_CACHE_DIR = os.path.expanduser(os.environ.get("MODELS_CACHE_DIR", "~/chatbot_assignment2/models_cache"))
-# Ensure Hugging Face also uses this cache by default
-os.environ.setdefault("HF_HOME", MODELS_CACHE_DIR)
-os.environ.setdefault("HUGGINGFACE_HUB_CACHE", MODELS_CACHE_DIR)
-os.environ.setdefault("TRANSFORMERS_CACHE", MODELS_CACHE_DIR)
 
-# Repository names
-LLM_REPO_NAME = "Qwen/Qwen2.5-7B-Instruct"
-EMB_REPO_NAME = "BAAI/bge-large-en-v1.5"
 
-# Local directories for models within the cache
-LLM_LOCAL_DIR = os.path.join(MODELS_CACHE_DIR, "Qwen", "Qwen2.5-7B-Instruct")
-EMB_LOCAL_DIR = os.path.join(MODELS_CACHE_DIR, "bge-large-en-v1.5")
+
 
 # Load tokenizer from pre-downloaded model with extended context
-tokenizer = AutoTokenizer.from_pretrained(LLM_LOCAL_DIR, trust_remote_code=True)
-MAX_TOKENS = 20000  # Set to 20k tokens for extended context handling
-HISTORY_MAX_TOKENS = 2000  # Reserve tokens for past conversation
+MAX_TOKENS = 4096  # Set to 20k tokens for extended context handling
+HISTORY_MAX_TOKENS = 1000  # Reserve tokens for past conversation
 FAISS_INDEX_PATH = os.path.join("faiss_data", "faiss_index")
 
 # store conversation history in memory
@@ -92,12 +121,12 @@ def initialize_chain():
         if not os.path.exists(FAISS_INDEX_PATH):
             return "FAISS index not found. Please run the ingestion script first."
 
-        # Load the embeddings model
-        MODEL_NAME = EMB_REPO_NAME
-        CACHE_DIR = MODELS_CACHE_DIR
+
 
         print("Initializing Hugging Face embeddings model...")
-        embeddings = HuggingFaceEmbeddings(model_name=MODEL_NAME, cache_folder=CACHE_DIR)
+        embeddings = HuggingFaceEmbeddings(
+            model_name=EMB_REPO_ID,
+            cache_folder=str(MODELS_CACHE_DIR))
 
         # Load the vector store from disk
         print("Loading vector store from disk...")
@@ -127,7 +156,7 @@ def initialize_chain():
             "use_cache": True,  # Enable KV-cache
         }
 
-        model = AutoModelForCausalLM.from_pretrained(LLM_LOCAL_DIR, **model_kwargs)
+        model = AutoModelForCausalLM.from_pretrained(LLM_REPO_ID, **model_kwargs)
 
         # Create pipeline - don't specify device when using device_map="auto"
         generator = pipeline(

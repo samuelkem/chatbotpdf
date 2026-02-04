@@ -23,7 +23,7 @@ def process_pdf(pdf_path, link_limit=10):  # Keeping 'link_limit' so you don't h
     print(f"📚 Loaded {len(all_documents)} pages.")
 
 
-    MODEL_NAME = "BAAI/bge-large-en-v1.5"
+    MODEL_NAME = "intfloat/multilingual-e5-large"
 
     print("Splitting text into chunks...")
 
@@ -31,6 +31,7 @@ def process_pdf(pdf_path, link_limit=10):  # Keeping 'link_limit' so you don't h
         model_name=MODEL_NAME,
         chunk_size=300,
         chunk_overlap=50,
+        #device="cuda"
     )
 
     texts = []
@@ -62,6 +63,7 @@ def process_pdf(pdf_path, link_limit=10):  # Keeping 'link_limit' so you don't h
     print("Creating embeddings...")
     embeddings = HuggingFaceEmbeddings(
         model_name=MODEL_NAME,
+        model_kwargs={'device': 'cuda'}
     )
 
     # 5️⃣ Build and save FAISS index
@@ -95,5 +97,5 @@ def process_pdf(pdf_path, link_limit=10):  # Keeping 'link_limit' so you don't h
 
 if __name__ == "__main__":
     # Make sure this PDF file is in the same folder as your script
-    my_file = "LLM_Security.pdf"
+    my_file = "kenny.pdf"
     process_pdf(my_file)
